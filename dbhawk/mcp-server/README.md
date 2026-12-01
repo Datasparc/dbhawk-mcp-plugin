@@ -86,6 +86,10 @@ Claude Desktop users can also install the one-click extension from the [releases
 | `create_job` / `update_job` | Schedule an export of ONE statement into your File Manager, or change one (asks you first) |
 | `pause_job` / `resume_job` / `delete_job` | Stop, restart or remove one of your jobs (resume and delete ask you first) |
 | `run_job` / `interrupt_job` | Run a job now, or stop a running one (asks you first) |
+| `mongo_find` / `mongo_aggregate` / `mongo_count` | MongoDB: read documents with a native filter or aggregation pipeline |
+| `mongo_collection_schema` | MongoDB: the fields of a collection and their types, from a sample |
+| `mongo_collection_indexes` / `mongo_stats` | MongoDB: indexes (Atlas Search included) and storage statistics |
+| `mongo_explain` | MongoDB: how a find or pipeline runs - which index, or a whole-collection scan |
 
 ## More
 

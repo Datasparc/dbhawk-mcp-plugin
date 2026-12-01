@@ -165,6 +165,13 @@ Desktop doesn't understand plugins or `userConfig` — pass the three values as 
 | `delete_job` | `POST /jobs/{id}/delete` (`confirm` flow; needs `manage_jobs`) |
 | `pause_job` / `resume_job` | `POST /jobs/{id}/pause` · `/resume` (resume re-checks the job's SQL against the tier; `confirm` flow) |
 | `run_job` / `interrupt_job` | `POST /jobs/{id}/run` · `/interrupt` (needs `run_jobs`; run re-checks the job's SQL; `confirm` flow) |
+| `mongo_find` | `POST /datasources/{ds}/mongo/find` (MongoDB: native filter / projection / sort; documents capped; needs `select_query`) |
+| `mongo_aggregate` | `POST /datasources/{ds}/mongo/aggregate` (MongoDB: read-only pipeline, `$lookup` / `$search` / `$vectorSearch`; `$out`, `$merge`, server JavaScript refused) |
+| `mongo_count` | `POST /datasources/{ds}/mongo/count` (MongoDB: documents matching a filter) |
+| `mongo_collection_schema` | `POST /datasources/{ds}/mongo/schema` (MongoDB: field paths and types from a sample, no values; needs `browse_schema`) |
+| `mongo_collection_indexes` | `POST /datasources/{ds}/mongo/indexes` (MongoDB: indexes, plus Atlas Search / Vector Search indexes) |
+| `mongo_stats` | `POST /datasources/{ds}/mongo/stats` (MongoDB: storage statistics of a collection or database) |
+| `mongo_explain` | `POST /datasources/{ds}/mongo/explain` (MongoDB: query plan with a COLLSCAN / index summary; needs `explain_plan`) |
 
 The job tools need a DBHawk server with the MCP job scheduler (migration 87 adds `view_jobs`, `manage_jobs` and
 `run_jobs`, granted to the *Destructive / admin* tier only) and the Job Scheduler license.

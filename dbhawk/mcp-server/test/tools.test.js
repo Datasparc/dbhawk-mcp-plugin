@@ -31,6 +31,8 @@ const READ_TOOLS = [
   "get_permissions", "list_datasources", "get_datasource", "list_catalogs", "list_schemas", "list_objects",
   "list_columns", "run_query", "explain_plan", "list_sessions", "text_to_sql", "optimize_sql", "format_sql",
   "list_jobs", "get_job", "list_job_executions", "explain_cron",
+  "mongo_find", "mongo_aggregate", "mongo_count", "mongo_collection_schema", "mongo_collection_indexes", "mongo_stats",
+  "mongo_explain",
 ];
 
 const WRITE_TOOLS = [
@@ -40,7 +42,7 @@ const WRITE_TOOLS = [
 /** Changes something, but only stops runs and is undone by resume_job. */
 const REVERSIBLE_TOOLS = ["pause_job"];
 
-test("exposes exactly the 26 DBHawk tools", async () => {
+test("exposes exactly the 33 DBHawk tools", async () => {
   const { tools } = await client.listTools();
   assert.deepEqual(tools.map((t) => t.name).sort(), [...READ_TOOLS, ...WRITE_TOOLS, ...REVERSIBLE_TOOLS].sort());
 });
@@ -82,6 +84,28 @@ test("no tool accepts database credentials", async () => {
 });
 
 // ── read / write contract ──────────────────────────────────────────────
+
+test("mongo_find posts the filter as JSON to the mongo find endpoint", async () => {
+  await call("mongo_find", { database: "sample_mflix", collection: "movies", filter: { year: 1995 }, limit: 5 });
+  const req = fake.last();
+  assert.equal(req.method, "POST");
+  assert.equal(req.path, `${MCP}/datasources/pg-demo/mongo/find`);
+  assert.deepEqual(req.body, { database: "sample_mflix", collection: "movies", filter: { year: 1995 }, limit: 5 });
+});
+
+test("mongo_aggregate forwards a pipeline given as Extended JSON text unchanged", async () => {
+  const pipeline = '[{"$match": {"_id": {"$oid": "5f1d7e7e2c1d4a3b9c8e7f6a"}}}]';
+  await call("mongo_aggregate", { datasource: "mongo-atlas", collection: "movies", pipeline });
+  const req = fake.last();
+  assert.equal(req.path, `${MCP}/datasources/mongo-atlas/mongo/aggregate`);
+  assert.deepEqual(req.body, { collection: "movies", pipeline });
+});
+
+test("mongo_stats without a collection asks for the database statistics", async () => {
+  await call("mongo_stats", { database: "sample_mflix" });
+  assert.equal(fake.last().path, `${MCP}/datasources/pg-demo/mongo/stats`);
+  assert.deepEqual(fake.last().body, { database: "sample_mflix" });
+});
 
 test("run_query posts the query with readOnly=true", async () => {
   await call("run_query", { query: "SELECT 1", maxRows: 50 });

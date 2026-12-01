@@ -620,6 +620,148 @@ server.registerTool(
   })
 );
 
+// ---- MongoDB -------------------------------------------------------------------------------------
+//
+// Native MongoDB reads - MongoDB's own query language (Extended JSON filters and pipelines), not SQL - for
+// datasources with dbType MONGODB. A "database" is a schema of list_schemas, a "collection" an object of
+// list_objects. DBHawk checks the tier, access control (every collection a pipeline reads) and refuses writing
+// stages, server-side JavaScript and monitoring stages; this bridge only forwards.
+
+const MONGO_ONLY = " MongoDB datasources only (dbType MONGODB).";
+const mongoDatabaseArg = z
+  .string()
+  .optional()
+  .describe("MongoDB database (a schema from list_schemas); defaults to the datasource's configured database");
+const mongoCollectionArg = z.string().describe("Collection or view name (an object from list_objects)");
+/** A JSON object argument, or the same as Extended JSON text - models send either. */
+const jsonObjectArg = (description) =>
+  z.union([z.record(z.any()), z.string()]).optional().describe(`${description} (JSON object or Extended JSON text)`);
+const pipelineArg = (description) =>
+  z.union([z.array(z.record(z.any())), z.string()]).describe(`${description} (JSON array or Extended JSON text)`);
+const limitArg = z.number().int().positive().optional().describe("Documents to return (default 50, capped by the MCP tier)");
+
+/** Register one MongoDB read tool: every argument but the datasource goes into the POST body. */
+function mongoTool(name, path, title, description, inputSchema) {
+  server.registerTool(
+    name,
+    {
+      title,
+      description: description + MONGO_ONLY,
+      inputSchema: { datasource: datasourceArg, ...inputSchema },
+      annotations: READ_ONLY,
+    },
+    guard(async ({ datasource, ...args }) => {
+      const body = Object.fromEntries(Object.entries(args).filter(([, value]) => value !== undefined));
+      // reads only: a lost connection can be retried
+      return ok(await api("POST", `/datasources/${seg(resolveDatasource(datasource))}/mongo/${path}`, { body, idempotent: true }));
+    })
+  );
+}
+
+mongoTool(
+  "mongo_find",
+  "find",
+  "Find MongoDB documents",
+  'Find documents in a MongoDB collection with a native MongoDB filter (Extended JSON, e.g. {"genres": "Thriller", ' +
+    '"year": {"$gte": 2000}}), optional projection, sort, skip and limit. Returns { documents, documentCount, truncated } ' +
+    "in relaxed Extended JSON. Documents are capped (default 50) - narrow the filter or project fewer fields rather " +
+    "than paging through a collection. Call mongo_collection_schema first to learn the field names.",
+  {
+    database: mongoDatabaseArg,
+    collection: mongoCollectionArg,
+    filter: jsonObjectArg("MongoDB query filter; {} or omitted matches every document"),
+    projection: jsonObjectArg('Fields to return, e.g. {"title": 1, "year": 1, "_id": 0}'),
+    sort: jsonObjectArg('Sort order, e.g. {"year": -1}'),
+    skip: z.number().int().nonnegative().optional().describe("Documents to skip"),
+    limit: limitArg,
+  }
+);
+
+mongoTool(
+  "mongo_aggregate",
+  "aggregate",
+  "Run MongoDB aggregation",
+  "Run a read-only MongoDB aggregation pipeline on a collection - the way to group, count by, average, join " +
+    "($lookup), unwind and reshape data, and to run Atlas $search / $vectorSearch queries. Writing stages ($out, " +
+    "$merge), server-side JavaScript ($where, $function, $accumulator) and monitoring stages ($currentOp...) are " +
+    "refused. Collections read by $lookup / $graphLookup / $unionWith must be visible to the user too. Results are " +
+    "capped like mongo_find; end the pipeline with $group / $project / $limit so the answer is small.",
+  {
+    database: mongoDatabaseArg,
+    collection: mongoCollectionArg,
+    pipeline: pipelineArg(
+      'Aggregation stages, e.g. [{"$match": {"genres": "Thriller"}}, {"$group": {"_id": "$year", "n": {"$sum": 1}}}]'
+    ),
+    limit: limitArg,
+  }
+);
+
+mongoTool(
+  "mongo_count",
+  "count",
+  "Count MongoDB documents",
+  "Count the documents of a collection that match a MongoDB filter (all documents without one).",
+  { database: mongoDatabaseArg, collection: mongoCollectionArg, filter: jsonObjectArg("MongoDB query filter") }
+);
+
+mongoTool(
+  "mongo_collection_schema",
+  "schema",
+  "Infer MongoDB collection schema",
+  "Describe the fields of a collection from a random sample of its documents: every field path (nested fields " +
+    "dotted, e.g. address.city), the BSON types seen and the share of documents that have it. No values are " +
+    "returned. Use it before writing a filter or pipeline.",
+  {
+    database: mongoDatabaseArg,
+    collection: mongoCollectionArg,
+    sampleSize: z.number().int().positive().optional().describe("Documents to sample (default 50, at most 1000)"),
+  }
+);
+
+mongoTool(
+  "mongo_collection_indexes",
+  "indexes",
+  "List MongoDB indexes",
+  "List the indexes of a collection (name, key, unique, partial, TTL...), and its Atlas Search / Vector Search " +
+    "indexes with their status where the deployment has them.",
+  { database: mongoDatabaseArg, collection: mongoCollectionArg }
+);
+
+mongoTool(
+  "mongo_stats",
+  "stats",
+  "MongoDB storage statistics",
+  "Storage statistics of a collection (documents, data and storage size, average document size, index sizes) or, " +
+    "without a collection, of the whole database.",
+  {
+    database: mongoDatabaseArg,
+    collection: z.string().optional().describe("Collection name; omit for the database"),
+  }
+);
+
+mongoTool(
+  "mongo_explain",
+  "explain",
+  "Explain MongoDB query",
+  "Show how MongoDB runs a find (filter / projection / sort / limit) or an aggregation (pipeline): the plan, plus a " +
+    "summary with its stages, the indexes used and collectionScan=true when it reads the whole collection (a " +
+    "COLLSCAN - a hint that an index is missing). verbosity executionStats also runs the read and reports documents " +
+    "and keys examined. Needs explain_plan in the MCP tier.",
+  {
+    database: mongoDatabaseArg,
+    collection: mongoCollectionArg,
+    filter: jsonObjectArg("Filter of the find to explain"),
+    projection: jsonObjectArg("Projection of the find"),
+    sort: jsonObjectArg("Sort of the find"),
+    limit: z.number().int().positive().optional().describe("Limit of the find"),
+    pipeline: pipelineArg("Aggregation pipeline to explain instead of a find").optional(),
+    verbosity: z
+      .enum(["queryPlanner", "executionStats", "allPlansExecution"])
+      .optional()
+      .describe("queryPlanner (default), executionStats or allPlansExecution"),
+  }
+);
+
 // ---- Scheduled jobs ------------------------------------------------------------------------------
 //
 // The job tools are interactive where the client allows it, as in the DBHawk Job Scheduler, but always in plain
